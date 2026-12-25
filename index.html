@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="zh-TW"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>牢大 PVP 原型</title>
+<style>
+body{margin:0;background:#111;color:#fff;font-family:sans-serif;text-align:center}
+canvas{background:#2b2b3d;max-width:100%;touch-action:none}
+button{font-size:18px;padding:12px 14px;margin:3px;border-radius:10px}
+</style></head><body>
+<canvas id="c" width="800" height="360"></canvas>
+<div>
+<button id="l">◀</button><button id="r">▶</button>
+<button id="a">普攻(5)</button><button id="s">後仰跳投(10)</button>
+<button id="u">肘擊(20)</button><button id="h">冰紅茶(+15)</button>
+</div>
+<p>鍵盤：A/D 移動、J 普攻、K 後仰跳投、O 肘擊、L 喝冰紅茶</p>
+<script>
+const cv=document.getElementById('c'),g=cv.getContext('2d');
+const mk=(name,x,color)=>({name,x,color,hp:100,maxHp:100,atk:5,skill:10,ult:20,heal:15,
+  atkCd:0,skillCd:0,ultCd:0,healCd:0,dir:1,flash:0,msg:'',msgT:0});
+const P=mk('牢大',150,'#f5b400'), E=mk('對手',650,'#4aa3ff');
+const C={ATK_CD:0.5,SKILL_CD:3,ULT_CD:15,HEAL_CD:8,ATK_R:60,ULT_R:45,SHOT_R:70,SHOT_SPD:350,BACK:15,SPEED:220};
+let keys={}, over=false, last=performance.now(), balls=[];
+
+function say(c,t){c.msg=t;c.msgT=0.8;}
+function dmg(b,n){b.hp=Math.max(0,b.hp-n);b.flash=0.15;say(b,'-'+n);}
+function doAtk(a,b){ if(a.atkCd>0||over)return; a.atkCd=C.ATK_CD;
+  say(a,'普攻'); if(Math.abs(a.x-b.x)<=C.ATK_R)dmg(b,a.atk); }
+function doUlt(a,b){ if(a.ultCd>0||over)return; a.ultCd=C.ULT_CD;
+  say(a,'肘擊！'); if(Math.abs(a.x-b.x)<=C.ULT_R)dmg(b,a.ult); }
+function doShot(a,b){ if(a.skillCd>0||over)return; a.skillCd=C.SKILL_CD;
+  say(a,'後仰跳投！'); a.x=Math.max(20,Math.min(780,a.x-a.dir*C.BACK));
+  balls.push({x:a.x+a.dir*20,y:240,dir:a.dir,dist:0,owner:a,target:b}); }
+function doHeal(a){ if(a.healCd>0||over||a.hp>=a.maxHp)return; a.healCd=C.HEAL_CD;
+  a.hp=Math.min(a.maxHp,a.hp+a.heal); say(a,'冰紅茶 +'+a.heal); }
+
+onkeydown=e=>{const k=e.key.toLowerCase();keys[k]=true;
+  if(k=='j')doAtk(P,E); if(k=='k')doShot(P,E); if(k=='o')doUlt(P,E); if(k=='l')doHeal(P);
+  if(over&&e.key==' ')location.reload();};
+onkeyup=e=>keys[e.key.toLowerCase()]=false;
+
+const hold=(id,k)=>{const b=document.getElementById(id);
+  b.ontouchstart=b.onmousedown=e=>{e.preventDefault();keys[k]=true};
+  b.ontouchend=b.onmouseup=b.onmouseleave=()=>keys[k]=false;};
+hold('l','a');hold('r','d');
+document.getElementById('a').onclick=()=>doAtk(P,E);
+document.getElementById('s').onclick=()=>doShot(P,E);
+document.getElementById('u').onclick=()=>doUlt(P,E);
+document.getElementById('h').onclick=()=>doHeal(P);
+
+let aiTimer=0;
+function ai(dt){
+  const d=P.x-E.x, ad=Math.abs(d); E.dir=Math.sign(d)||1;
+  if(ad>C.ULT_R-5) E.x+=E.dir*C.SPEED*0.7*dt;
+  aiTimer-=dt;
+  if(aiTimer<=0){
+    if(E.hp<=40&&E.healCd<=0) doHeal(E);
+    else if(E.ultCd<=0&&ad<=C.ULT_R) doUlt(E,P);
+    else if(E.skillCd<=0&&ad<=C.SHOT_R+20) doShot(E,P);
+    else if(ad<=C.ATK_R) doAtk(E,P);
+    aiTimer=0.3;
+  }
+}
+function updateBalls(dt){
+  for(const b of balls){
+    const s=C.SHOT_SPD*dt; b.x+=b.dir*s; b.dist+=s;
+    if(!b.dead&&Math.abs(b.x-b.target.x)<=22){dmg(b.target,b.owner.skill);b.dead=true;}
+    if(b.dist>=C.SHOT_R)b.dead=true;
+  }
+  balls=balls.filter(b=>!b.dead);
+}
+function bar(x,y,c){g.fillStyle='#555';g.fillRect(x,y,300,20);
+  g.fillStyle='#e33';g.fillRect(x,y,300*c.hp/c.maxHp,20);
+  g.fillStyle='#fff';g.font='16px sans-serif';g.textAlign='left';
+  g.fillText(`${c.name} ${c.hp}/${c.maxHp}`,x+4,y+16);
+  const f=v=>Math.max(0,v).toFixed(1);
+  g.font='13px sans-serif';
+  g.fillText(`跳投CD ${f(c.skillCd)}  肘擊CD ${f(c.ultCd)}  冰紅茶CD ${f(c.healCd)}`,x,y+38);}
+function draw(c){
+  g.fillStyle=c.flash>0?'#fff':c.color;
+  g.fillRect(c.x-20,230,40,80);
+  g.fillStyle='#000';g.fillRect(c.x+(c.dir>0?6:-14),245,8,8);
+  if(c.msgT>0){g.fillStyle='#fff';g.font='18px sans-serif';g.textAlign='center';
+    g.fillText(c.msg,c.x,215-(0.8-c.msgT)*30);}}
+
+function loop(t){
+  const dt=Math.min((t-last)/1000,0.05);last=t;
+  if(!over){
+    if(keys['a'])P.x-=C.SPEED*dt,P.dir=-1;
+    if(keys['d'])P.x+=C.SPEED*dt,P.dir=1;
+    P.x=Math.max(20,Math.min(780,P.x));
+    ai(dt);E.x=Math.max(20,Math.min(780,E.x));
+    updateBalls(dt);
+    for(const c of[P,E]){c.atkCd-=dt;c.skillCd-=dt;c.ultCd-=dt;c.healCd-=dt;c.flash-=dt;c.msgT-=dt;}
+    if(P.hp<=0||E.hp<=0)over=true;
+  }
+  g.clearRect(0,0,800,360);
+  g.fillStyle='#444';g.fillRect(0,310,800,50);
+  draw(P);draw(E);
+  g.fillStyle='#ff7a1a';for(const b of balls){g.beginPath();g.arc(b.x,b.y,9,0,7);g.fill();}
+  bar(20,15,P);bar(480,15,E);
+  if(over){g.fillStyle='rgba(0,0,0,.6)';g.fillRect(0,0,800,360);
+    g.fillStyle='#fff';g.font='40px sans-serif';g.textAlign='center';
+    g.fillText(P.hp>0?'勝利！':'失敗',400,170);
+    g.font='20px sans-serif';g.fillText('按空白鍵重新開始',400,210);}
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script></body></html>
