@@ -1,108 +1,164 @@
 <!DOCTYPE html>
-<html lang="zh-TW"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>牢大 PVP 原型</title>
+<html lang='zh-TW'><head><meta charset='utf-8'>
+<meta name='viewport' content='width=device-width,initial-scale=1,user-scalable=no'>
+<title>牢大 VS 喬丹</title>
 <style>
-body{margin:0;background:#111;color:#fff;font-family:sans-serif;text-align:center}
-canvas{background:#2b2b3d;max-width:100%;touch-action:none}
-button{font-size:18px;padding:12px 14px;margin:3px;border-radius:10px}
+html,body{margin:0;height:100%;background:#111;overflow:hidden;font-family:sans-serif;color:#fff;user-select:none;-webkit-user-select:none;touch-action:none}
+body{display:flex;align-items:center;justify-content:center}
+#wrap{--u:min(1vh,0.4444vw);position:relative;height:calc(var(--u)*100);width:calc(var(--u)*222.2)}
+canvas{width:100%;height:100%;background:#2b2b3d;display:block}
+.b{position:absolute;border-radius:50%;border:2px solid rgba(255,255,255,.6);background:rgba(0,0,0,.35);color:#fff;font-size:calc(var(--u)*4);line-height:1.1;padding:0;display:flex;align-items:center;justify-content:center;text-align:center;touch-action:none}
+.b.on{background:rgba(255,255,255,.35)}
+#l,#r{width:calc(var(--u)*18);height:calc(var(--u)*18);bottom:calc(var(--u)*10)}
+#l{left:calc(var(--u)*6)}
+#r{left:calc(var(--u)*28)}
+#j{width:calc(var(--u)*20);height:calc(var(--u)*20);right:calc(var(--u)*30);bottom:calc(var(--u)*24)}
+#a{width:calc(var(--u)*15);height:calc(var(--u)*15);right:calc(var(--u)*53);bottom:calc(var(--u)*14)}
+#s,#h,#u{width:calc(var(--u)*15);height:calc(var(--u)*15)}
+#s{right:calc(var(--u)*20.5);bottom:calc(var(--u)*47.3)}
+#h{right:calc(var(--u)*8.5);bottom:calc(var(--u)*26.5)}
+#u{right:calc(var(--u)*20.5);bottom:calc(var(--u)*5.7)}
+#rot{display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:#111;z-index:9;align-items:center;justify-content:center;font-size:24px;text-align:center}
+@media (orientation:portrait){#rot{display:flex}}
 </style></head><body>
-<canvas id="c" width="800" height="360"></canvas>
-<div>
-<button id="l">◀</button><button id="r">▶</button>
-<button id="a">普攻(5)</button><button id="s">後仰跳投(10)</button>
-<button id="u">肘擊(20)</button><button id="h">冰紅茶(+15)</button>
+<div id='rot'>請將手機轉成橫向<br>再開始遊戲</div>
+<div id='wrap'>
+<canvas id='c' width='800' height='360'></canvas>
+<button class='b' id='l'>◀</button>
+<button class='b' id='r'>▶</button>
+<button class='b' id='a'>普攻</button>
+<button class='b' id='j'>跳躍</button>
+<button class='b' id='s'>後仰<br>跳投</button>
+<button class='b' id='h'>冰紅<br>茶</button>
+<button class='b' id='u'>肘擊</button>
 </div>
-<p>鍵盤：A/D 移動、J 普攻、K 後仰跳投、O 肘擊、L 喝冰紅茶</p>
 <script>
 const cv=document.getElementById('c'),g=cv.getContext('2d');
-const mk=(name,x,color)=>({name,x,color,hp:100,maxHp:100,atk:5,skill:10,ult:20,heal:15,
-  atkCd:0,skillCd:0,ultCd:0,healCd:0,dir:1,flash:0,msg:'',msgT:0});
-const P=mk('牢大',150,'#f5b400'), E=mk('對手',650,'#4aa3ff');
-const C={ATK_CD:0.5,SKILL_CD:3,ULT_CD:15,HEAL_CD:8,ATK_R:60,ULT_R:45,SHOT_R:70,SHOT_SPD:350,BACK:15,SPEED:220};
-let keys={}, over=false, last=performance.now(), balls=[];
+const mk=(name,x,color,heal)=>({name,x,color,hp:100,maxHp:100,atk:5,skill:10,ult:20,heal,
+  atkCd:0,skillCd:0,ultCd:0,healCd:0,dir:1,flash:0,msg:'',msgT:0,z:0,vz:0,hopT:0,hopV:0});
+const P=mk('牢大',200,'#f5b400',15), E=mk('喬丹',600,'#d83a3a',0);
+E.ult=35;
+const C={ATK_CD:0.5,SKILL_CD:3,ULT_CD:15,HEAL_CD:8,ATK_R:60,ULT_R:45,SHOT_R:70,SHOT_SPD:350,BACK:40,HOP_T:0.4,SPEED:220,LEAP:40,LEAP_HIT:50,HOMING_SPD:500,JUMP_V:520,GRAV:1600};
+let keys={}, over=false, overAt=0, last=performance.now(), balls=[];
+const cx=v=>Math.max(20,Math.min(780,v));
 
 function say(c,t){c.msg=t;c.msgT=0.8;}
 function dmg(b,n){b.hp=Math.max(0,b.hp-n);b.flash=0.15;say(b,'-'+n);}
+function doJump(a){ if(a.z>0||over)return; a.vz=C.JUMP_V; }
 function doAtk(a,b){ if(a.atkCd>0||over)return; a.atkCd=C.ATK_CD;
-  say(a,'普攻'); if(Math.abs(a.x-b.x)<=C.ATK_R)dmg(b,a.atk); }
+  say(a,'普攻'); if(Math.abs(a.x-b.x)<=C.ATK_R&&b.z<25)dmg(b,a.atk); }
 function doUlt(a,b){ if(a.ultCd>0||over)return; a.ultCd=C.ULT_CD;
-  say(a,'肘擊！'); if(Math.abs(a.x-b.x)<=C.ULT_R)dmg(b,a.ult); }
+  say(a,'肘擊！'); if(Math.abs(a.x-b.x)<=C.ULT_R&&b.z<25)dmg(b,a.ult); }
 function doShot(a,b){ if(a.skillCd>0||over)return; a.skillCd=C.SKILL_CD;
-  say(a,'後仰跳投！'); a.x=Math.max(20,Math.min(780,a.x-a.dir*C.BACK));
-  balls.push({x:a.x+a.dir*20,y:240,dir:a.dir,dist:0,owner:a,target:b}); }
-function doHeal(a){ if(a.healCd>0||over||a.hp>=a.maxHp)return; a.healCd=C.HEAL_CD;
+  say(a,'後仰跳投！'); a.hopT=C.HOP_T; a.hopV=-a.dir*C.BACK/C.HOP_T; if(a.z==0)a.vz=380;
+  balls.push({x:a.x+a.dir*20,y:240-a.z,dir:a.dir,dist:0,owner:a,target:b}); }
+function doHeal(a){ if(a.healCd>0||over||a.hp>=a.maxHp||!a.heal)return; a.healCd=C.HEAL_CD;
   a.hp=Math.min(a.maxHp,a.hp+a.heal); say(a,'冰紅茶 +'+a.heal); }
+function doLeap(a,b){ if(a.skillCd>0||over)return; a.skillCd=C.SKILL_CD;
+  say(a,'飛人！'); a.x=cx(a.x+a.dir*C.LEAP);
+  if(Math.abs(a.x-b.x)<=C.LEAP_HIT&&b.z<25)dmg(b,a.skill); }
+function doOrb(a,b){ if(a.ultCd>0||over)return; a.ultCd=C.ULT_CD;
+  say(a,'神的中投！');
+  balls.push({x:a.x+a.dir*20,y:240-a.z,homing:true,owner:a,target:b,dmg:a.ult,t:0}); }
 
 onkeydown=e=>{const k=e.key.toLowerCase();keys[k]=true;
-  if(k=='j')doAtk(P,E); if(k=='k')doShot(P,E); if(k=='o')doUlt(P,E); if(k=='l')doHeal(P);
+  if(k=='j')doAtk(P,E); if(k=='k')doShot(P,E); if(k=='o')doUlt(P,E); if(k=='l')doHeal(P); if(k=='w')doJump(P);
   if(over&&e.key==' ')location.reload();};
 onkeyup=e=>keys[e.key.toLowerCase()]=false;
 
-const hold=(id,k)=>{const b=document.getElementById(id);
-  b.ontouchstart=b.onmousedown=e=>{e.preventDefault();keys[k]=true};
-  b.ontouchend=b.onmouseup=b.onmouseleave=()=>keys[k]=false;};
-hold('l','a');hold('r','d');
-document.getElementById('a').onclick=()=>doAtk(P,E);
-document.getElementById('s').onclick=()=>doShot(P,E);
-document.getElementById('u').onclick=()=>doUlt(P,E);
-document.getElementById('h').onclick=()=>doHeal(P);
+function bind(id,down,up){const b=document.getElementById(id);
+  const d=e=>{e.preventDefault();b.classList.add('on');if(down)down();};
+  const u=e=>{e.preventDefault();b.classList.remove('on');if(up)up();};
+  b.addEventListener('pointerdown',d);b.addEventListener('pointerup',u);
+  b.addEventListener('pointercancel',u);b.addEventListener('pointerleave',u);}
+bind('l',()=>keys['a']=true,()=>keys['a']=false);
+bind('r',()=>keys['d']=true,()=>keys['d']=false);
+bind('a',()=>doAtk(P,E));
+bind('j',()=>doJump(P));
+bind('s',()=>doShot(P,E));
+bind('h',()=>doHeal(P));
+bind('u',()=>doUlt(P,E));
+document.getElementById('wrap').addEventListener('pointerdown',()=>{if(over&&performance.now()-overAt>800)location.reload();});
+
+function setBtn(id,label,cd){const el=document.getElementById(id);
+  const t=cd>0?cd.toFixed(1):label; if(el.dataset.t!==t){el.dataset.t=t;el.innerHTML=t;}}
 
 let aiTimer=0;
 function ai(dt){
   const d=P.x-E.x, ad=Math.abs(d); E.dir=Math.sign(d)||1;
-  if(ad>C.ULT_R-5) E.x+=E.dir*C.SPEED*0.7*dt;
+  if(ad>C.ATK_R-10) E.x+=E.dir*C.SPEED*0.7*dt;
   aiTimer-=dt;
   if(aiTimer<=0){
-    if(E.hp<=40&&E.healCd<=0) doHeal(E);
-    else if(E.ultCd<=0&&ad<=C.ULT_R) doUlt(E,P);
-    else if(E.skillCd<=0&&ad<=C.SHOT_R+20) doShot(E,P);
+    if(E.ultCd<=0&&ad<=300) doOrb(E,P);
+    else if(E.skillCd<=0&&ad>C.ATK_R&&ad<=C.LEAP+C.LEAP_HIT) doLeap(E,P);
     else if(ad<=C.ATK_R) doAtk(E,P);
     aiTimer=0.3;
   }
 }
 function updateBalls(dt){
   for(const b of balls){
+    if(b.homing){
+      const d=b.target.x-b.x, s=C.HOMING_SPD*dt; b.t+=dt;
+      if(Math.abs(d)<=s+8||b.t>1.5){dmg(b.target,b.dmg);b.dead=true;}
+      else b.x+=Math.sign(d)*s;
+      continue;
+    }
     const s=C.SHOT_SPD*dt; b.x+=b.dir*s; b.dist+=s;
     if(!b.dead&&Math.abs(b.x-b.target.x)<=22){dmg(b.target,b.owner.skill);b.dead=true;}
     if(b.dist>=C.SHOT_R)b.dead=true;
   }
   balls=balls.filter(b=>!b.dead);
 }
-function bar(x,y,c){g.fillStyle='#555';g.fillRect(x,y,300,20);
+const f=v=>Math.max(0,v).toFixed(1);
+function bar(x,y,c,info){g.fillStyle='#555';g.fillRect(x,y,300,20);
   g.fillStyle='#e33';g.fillRect(x,y,300*c.hp/c.maxHp,20);
   g.fillStyle='#fff';g.font='16px sans-serif';g.textAlign='left';
   g.fillText(`${c.name} ${c.hp}/${c.maxHp}`,x+4,y+16);
-  const f=v=>Math.max(0,v).toFixed(1);
   g.font='13px sans-serif';
-  g.fillText(`跳投CD ${f(c.skillCd)}  肘擊CD ${f(c.ultCd)}  冰紅茶CD ${f(c.healCd)}`,x,y+38);}
+  g.fillText(info,x,y+38);}
 function draw(c){
-  g.fillStyle=c.flash>0?'#fff':c.color;
-  g.fillRect(c.x-20,230,40,80);
-  g.fillStyle='#000';g.fillRect(c.x+(c.dir>0?6:-14),245,8,8);
+  const gy=310-c.z, W=c.flash>0;
+  const sk=W?'#fff':'#3a2418', tk=W?'#fff':c.color, sh=W?'#fff':'#222';
+  g.fillStyle='rgba(0,0,0,.3)';g.beginPath();g.ellipse(c.x,312,20*Math.max(.3,1-c.z/200),5,0,0,7);g.fill();
+  g.fillStyle=sk;g.fillRect(c.x-11,gy-22,9,22);g.fillRect(c.x+2,gy-22,9,22);
+  g.fillStyle=sh;g.fillRect(c.x-14,gy-36,28,16);
+  g.fillStyle=sk;g.fillRect(c.x-22,gy-78,8,34);g.fillRect(c.x+14,gy-78,8,34);
+  g.fillStyle=tk;g.fillRect(c.x-14,gy-78,28,44);
+  g.fillStyle=sk;g.fillRect(c.x-4,gy-84,8,8);
+  g.beginPath();g.arc(c.x,gy-95,13,0,7);g.fill();
+  g.fillStyle='#fff';g.fillRect(c.x+(c.dir>0?3:-8),gy-98,5,5);
+  g.fillStyle='#000';g.fillRect(c.x+(c.dir>0?6:-8),gy-97,2,3);
   if(c.msgT>0){g.fillStyle='#fff';g.font='18px sans-serif';g.textAlign='center';
-    g.fillText(c.msg,c.x,215-(0.8-c.msgT)*30);}}
+    g.fillText(c.msg,c.x,gy-125-(0.8-c.msgT)*30);}}
 
 function loop(t){
   const dt=Math.min((t-last)/1000,0.05);last=t;
   if(!over){
     if(keys['a'])P.x-=C.SPEED*dt,P.dir=-1;
     if(keys['d'])P.x+=C.SPEED*dt,P.dir=1;
-    P.x=Math.max(20,Math.min(780,P.x));
-    ai(dt);E.x=Math.max(20,Math.min(780,E.x));
+    P.x=cx(P.x);
+    ai(dt);E.x=cx(E.x);
     updateBalls(dt);
-    for(const c of[P,E]){c.atkCd-=dt;c.skillCd-=dt;c.ultCd-=dt;c.healCd-=dt;c.flash-=dt;c.msgT-=dt;}
-    if(P.hp<=0||E.hp<=0)over=true;
+    for(const c of[P,E]){
+      if(c.hopT>0){c.x=cx(c.x+c.hopV*dt);c.hopT-=dt;}
+      if(c.z>0||c.vz>0){c.z+=c.vz*dt;c.vz-=C.GRAV*dt;if(c.z<=0){c.z=0;c.vz=0;}}
+      c.atkCd-=dt;c.skillCd-=dt;c.ultCd-=dt;c.healCd-=dt;c.flash-=dt;c.msgT-=dt;
+    }
+    if(P.hp<=0||E.hp<=0){over=true;overAt=performance.now();}
   }
   g.clearRect(0,0,800,360);
   g.fillStyle='#444';g.fillRect(0,310,800,50);
+  g.fillStyle='#999';g.font='11px sans-serif';g.textAlign='center';
+  g.fillText('鍵盤：A/D 移動  W 跳躍  J 普攻  K 後仰跳投  L 冰紅茶  O 肘擊',400,345);
   draw(P);draw(E);
   g.fillStyle='#ff7a1a';for(const b of balls){g.beginPath();g.arc(b.x,b.y,9,0,7);g.fill();}
-  bar(20,15,P);bar(480,15,E);
+  bar(20,15,P,`跳投CD ${f(P.skillCd)}  肘擊CD ${f(P.ultCd)}  冰紅茶CD ${f(P.healCd)}`);
+  bar(480,15,E,`飛人CD ${f(E.skillCd)}  中投CD ${f(E.ultCd)}`);
+  setBtn('s','後仰<br>跳投',P.skillCd);setBtn('h','冰紅<br>茶',P.healCd);setBtn('u','肘擊',P.ultCd);
   if(over){g.fillStyle='rgba(0,0,0,.6)';g.fillRect(0,0,800,360);
     g.fillStyle='#fff';g.font='40px sans-serif';g.textAlign='center';
     g.fillText(P.hp>0?'勝利！':'失敗',400,170);
-    g.font='20px sans-serif';g.fillText('按空白鍵重新開始',400,210);}
+    g.font='20px sans-serif';g.fillText('點一下畫面或按空白鍵重新開始',400,210);}
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
